@@ -1,0 +1,95 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      # AdMob App ID (test ID). Replace with your own ID (ca-app-pub-XXXX~YYYY) before publishing.
+      ADMOB_APP_ID: ca-app-pub-3940256099942544~3347511713
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Create project files
+        run: |
+          mkdir -p www
+          cp index.html www/index.html
+          cat > package.json <<'EOF'
+          {
+            "name": "hisab-pro",
+            "version": "1.0.0",
+            "private": true,
+            "dependencies": {
+              "@capacitor/android": "^6.0.0",
+              "@capacitor/core": "^6.0.0",
+              "@capacitor-community/admob": "^6.0.0"
+            },
+            "devDependencies": {
+              "@capacitor/cli": "^6.0.0"
+            }
+          }
+          EOF
+          cat > capacitor.config.json <<'EOF'
+          {
+            "appId": "com.dsbgroup.hisabpro",
+            "appName": "Hisab Pro",
+            "webDir": "www"
+          }
+          EOF
+
+      - run: npm install
+
+      - name: Make app icon
+        continue-on-error: true
+        run: |
+          pip install pillow
+          mkdir -p assets
+          python3 - <<'PY'
+          from PIL import Image, ImageDraw
+          S = 1024
+          im = Image.new("RGB", (S, S), "#0F766E")
+          d = ImageDraw.Draw(im)
+          d.rounded_rectangle((250, 210, 774, 814), radius=64, fill="white")
+          d.rounded_rectangle((310, 270, 714, 390), radius=34, fill="#14213D")
+          for cx in (370, 512, 654):
+              for cy in (500, 630):
+                  d.ellipse((cx - 36, cy - 36, cx + 36, cy + 36), fill="#0F766E")
+          d.rounded_rectangle((590, 690, 700, 760), radius=26, fill="#E0A526")
+          im.save("assets/icon-only.png")
+          PY
+          npx @capacitor/assets generate --android
+
+      - run: npx cap add android
+
+      - name: Configure Android (AdMob, camera, SDK)
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's#<application#<uses-permission android:name="android.permission.CAMERA"/><application#' $M
+          sed -i "s#</application>#<meta-data android:name=\"com.google.android.gms.ads.APPLICATION_ID\" android:value=\"$ADMOB_APP_ID\"/></application>#" $M
+          sed -i 's/minSdkVersion = 22/minSdkVersion = 23/' android/variables.gradle
+
+      - run: npx cap sync android
+
+      - name: Build debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hisab-pro-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
